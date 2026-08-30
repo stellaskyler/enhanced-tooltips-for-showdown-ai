@@ -224,7 +224,17 @@ const moduleRules = [
 ];
 
 const resolve = {
-  fallback: { 'path': false, 'crypto': false, 'fs': false },
+  // note: these only cover bare specifiers -- `node:`-prefixed imports are stripped down to these by the
+  // NodeSchemePlugin below, since webpack treats `node:fs` as a URI scheme rather than a module request
+  fallback: {
+    'path': false,
+    'crypto': false,
+    'fs': false,
+    'fs/promises': false,
+    'os': false,
+    'process': false,
+    'child_process': false,
+  },
   alias: {
     '@showdex': path.join(__dirname, 'src'),
     'process/browser': 'process/browser.js',
@@ -238,6 +248,24 @@ const resolve = {
     '.json',
   ],
 };
+
+/**
+ * Rewrites `node:`-prefixed imports down to their bare specifiers, so `resolve.fallback` above can stub them out.
+ *
+ * webpack treats `node:fs` as a URI scheme rather than a module request, so it never consults `resolve.fallback`
+ * (or `resolve.alias`) & instead fails with `UnhandledSchemeError`. Stripping the prefix hands it back to normal
+ * module resolution, where the `false` fallbacks turn it into an empty module.
+ *
+ * The Anthropic SDK is what pulls these in: its credential chain can resolve API keys from `~/.config/anthropic`
+ * profiles & Workload Identity Federation token files. We always construct the client with an explicit `apiKey`,
+ * so none of that file-reading code runs in the extension.
+ */
+const NodeSchemePlugin = new webpack.NormalModuleReplacementPlugin(
+  /^node:/,
+  (resource) => {
+    resource.request = resource.request.replace(/^node:/, '');
+  },
+);
 
 // dynamically built bundles, i.e., bundled presets & translations
 // type string[]; e.g., ['i18n.en.json', 'i18n.fr.json', 'd45db13d-567e-4b41-91d4-268cc83e1ce6.json']
@@ -504,6 +532,7 @@ if (finalEnv.BUILD_TARGET === 'standalone') {
 }
 
 const plugins = [
+  NodeSchemePlugin,
   new webpack.ProvidePlugin({
     process: 'process/browser.js',
 }),
